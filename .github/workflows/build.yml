@@ -1,0 +1,128 @@
+name: LORD OF THE NORTH - Automatic Builder
+
+on:
+  workflow_dispatch:
+
+  push:
+    branches:
+      - main
+    paths:
+      - 'create_north.sh'
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build North Engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Check Game Generator
+        id: generator
+        shell: bash
+        run: |
+          if [ -f create_north.sh ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "Waiting for create_north.sh"
+          fi
+
+      - name: Setup Java 17
+        if: steps.generator.outputs.ready == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        if: steps.generator.outputs.ready == 'true'
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android Build Tools
+        if: steps.generator.outputs.ready == 'true'
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Setup Gradle 8.9
+        if: steps.generator.outputs.ready == 'true'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Generate Game Source
+        if: steps.generator.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -e
+          sed -i 's/\r$//' create_north.sh
+          HOME="$RUNNER_TEMP" bash create_north.sh
+          mv "$RUNNER_TEMP/LORD-OF-THE-NORTH-REBIRTH" GameProject
+
+      - name: Verify Game Files
+        if: steps.generator.outputs.ready == 'true'
+        run: |
+          cd GameProject
+
+          test -f app/build.gradle
+          test -f app/src/main/AndroidManifest.xml
+          test -f settings.gradle
+
+          echo "Game source files:"
+          find app/src/main -type f
+
+          echo "Java source statistics:"
+          find app/src/main/java -name "*.java" -exec wc -l {} +
+
+      - name: Generate Gradle Wrapper
+        if: steps.generator.outputs.ready == 'true'
+        run: |
+          cd GameProject
+
+          gradle wrapper --gradle-version 8.9
+          chmod +x gradlew
+
+      - name: Package Game Source
+        if: steps.generator.outputs.ready == 'true'
+        run: |
+          zip -r LORD-OF-THE-NORTH-SOURCE.zip GameProject \
+            -x "*/.gradle/*" \
+               "*/build/*" \
+               "*/local.properties"
+
+      - name: Upload Game Source
+        if: steps.generator.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LORD-OF-THE-NORTH-SOURCE
+          path: LORD-OF-THE-NORTH-SOURCE.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Compile Android Game
+        if: steps.generator.outputs.ready == 'true'
+        run: |
+          cd GameProject
+          ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Prepare APK
+        if: steps.generator.outputs.ready == 'true'
+        run: |
+          cp GameProject/app/build/outputs/apk/debug/app-debug.apk \
+             LORD-OF-THE-NORTH-REBIRTH.apk
+
+      - name: Upload Android APK
+        if: steps.generator.outputs.ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LORD-OF-THE-NORTH-ANDROID
+          path: LORD-OF-THE-NORTH-REBIRTH.apk
+          if-no-files-found: error
+          retention-days: 30
